@@ -40,7 +40,8 @@ class ScoredPhoto:
     """A photo that has been measured for blur and clipping."""
     info: PhotoInfo
     blur: Optional[float] = None  # pixels, lower is sharper (can be negative); None if there was nothing to measure
-    clipping: float = 0.0  # fraction of the focus area that is blown out
+    clipping: float = 0.0  # fraction of the measured area that is blown out
+    on_bird: bool = False  # False if no bird was found, so the focus point was measured instead
     sharp: bool = False  # True if the blur is too small to see when viewing the whole photo
     scored: bool = False  # False if the image could not be read, so it must not be rated
 

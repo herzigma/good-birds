@@ -1,5 +1,5 @@
 """
-Objective scoring: how many pixels of blur are there where the camera focused?
+Objective scoring: how many pixels of blur are there on the bird?
 
 Blur is measured, not judged. A sharp edge that has been blurred by a Gaussian of
 width b looks the same as an ideal edge smoothed by b, so smoothing the photo by two
@@ -22,6 +22,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
+from .bird import find_bird
 from .models import PhotoInfo, ScoredPhoto
 
 # Known smoothing applied to compare edge energy, in pixels
@@ -39,6 +40,8 @@ NOISE_FLOOR = 1e-3
 # How far to look on each side of a focus point, in focus point sizes. The point that locked
 # on is often on the edge of the bird. If there is only plain sky there, look further out.
 NEAR, FAR = 1.5, 6.0
+# A bird is measured from edge to edge of its box, and no further
+WHOLE_BIRD = 0.5
 # Blur differences this small, in pixels, are measurement error
 BLUR_TOLERANCE = 0.2
 
@@ -54,7 +57,8 @@ _MARGIN = 8
 @dataclass
 class Score:
     blur: Optional[float]  # pixels, lower is sharper (can be negative); None if there is nothing to measure
-    clipping: float  # fraction of the focus area that is blown out
+    clipping: float  # fraction of the measured area that is blown out
+    on_bird: bool = False  # False if no bird was found, so the focus point was measured instead
 
 
 def _edge_energy(gray: np.ndarray) -> np.ndarray:
@@ -89,7 +93,7 @@ def _noise_energy(gray: np.ndarray) -> np.ndarray:
 
 
 def _focus_mask(shape: Tuple[int, int], points: Sequence[FocusPoint], reach: float = NEAR) -> np.ndarray:
-    """Pixels within reach of the focus points."""
+    """Pixels within reach of the focus points, or of the bird."""
     h, w = shape
     mask = np.zeros(shape, dtype=bool)
     for cx, cy, pw, ph in points:
@@ -123,7 +127,9 @@ def _blur_at_scale(gray: np.ndarray, mask: np.ndarray) -> Optional[float]:
     return max(blurs)
 
 
-def measure_blur(gray: np.ndarray, points: Sequence[FocusPoint] = CENTER) -> Optional[float]:
+def measure_blur(
+    gray: np.ndarray, points: Sequence[FocusPoint] = CENTER, reaches: Sequence[float] = (NEAR, FAR)
+) -> Optional[float]:
     """
     Blur at the focus points, as the width (sigma) in pixels of the equivalent Gaussian.
     Slightly negative for texture finer than an edge. Returns None if there is no detail
@@ -134,7 +140,7 @@ def measure_blur(gray: np.ndarray, points: Sequence[FocusPoint] = CENTER) -> Opt
     blur, so measure strong blur at half and quarter size instead.
     """
     gray = gray.astype(np.float32)
-    for reach in (NEAR, FAR):
+    for reach in reaches:
         result = None
         for scale in (1, 2, 4):
             small = gray
@@ -150,12 +156,12 @@ def measure_blur(gray: np.ndarray, points: Sequence[FocusPoint] = CENTER) -> Opt
     return None
 
 
-def measure_clipping(gray: np.ndarray, points: Sequence[FocusPoint] = CENTER) -> float:
+def measure_clipping(gray: np.ndarray, points: Sequence[FocusPoint] = CENTER, reach: float = NEAR) -> float:
     """
-    Fraction of the focus area that is blown out. Pure black is not counted, because
+    Fraction of the measured area that is blown out. Pure black is not counted, because
     a black bird is meant to be black.
     """
-    area = gray[_focus_mask(gray.shape, points)]
+    area = gray[_focus_mask(gray.shape, points, reach)]
     return float(np.mean(area >= 251)) if area.size else 0.0
 
 
@@ -172,6 +178,9 @@ def sharp_limit(width: int, height: int) -> float:
 def score_photo(info: PhotoInfo, img: Image.Image) -> Score:
     gray = np.array(img.convert("L"))
     points = info.focus_points or CENTER
+    bird = find_bird(np.array(img.convert("RGB")), points)
+    if bird is not None:
+        return Score(measure_blur(gray, [bird], [WHOLE_BIRD]), measure_clipping(gray, [bird], WHOLE_BIRD), True)
     return Score(measure_blur(gray, points), measure_clipping(gray, points))
 
 
@@ -179,8 +188,12 @@ def pick_best(photos: List[ScoredPhoto]) -> Optional[ScoredPhoto]:
     """
     The sharpest photo. Among photos that are equally sharp to within measurement
     error, the one with the least clipping (to the nearest percent) wins.
+
+    Photos in which the bird was found come first, because a sharp focus point elsewhere
+    says nothing about how sharp the bird is.
     """
     measured = [p for p in photos if p.blur is not None]
+    measured = [p for p in measured if p.on_bird] or measured
     if not measured:
         return None
     sharpest = min(p.blur for p in measured)
