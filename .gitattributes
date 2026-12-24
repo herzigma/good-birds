@@ -1,0 +1,2 @@
+# Keep the vendored ExifTool library byte-for-byte
+good_birds/exiftool_files/lib/** -text
