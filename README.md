@@ -1,13 +1,13 @@
 # Good Birds 🦅 📸
 
-A blazing fast command-line tool to help bird photographers sort through bursts of RAW photos and automatically pick the sharpest, best-exposed shots.
+A blazing fast command-line tool to help bird photographers sort through bursts of RAW photos and automatically pick the sharpest shots.
 
 ## Features
 
 - **Blazing Fast**: Uses the embedded JPEG thumbnail inside the RAW file for analysis. No slow RAW decoding required.
 - **Smart Burst Detection**: Automatically groups photos taken within 1 second of each other.
-- **Sharpness Analytics**: Uses OpenCV Laplacian Variance to detect which photo is actually in focus.
-- **Exposure Detection**: Analyzes histograms to severely penalize clipped highlights (blown whites) and crushed shadows.
+- **Measured Sharpness**: Measures blur in pixels at the point where the camera focused. Noise, contrast and brightness don't affect it.
+- **Clipping Tie-Break**: When photos are equally sharp, picks the one with the fewest blown highlights.
 - **Automatic Rating**: Writes standard XMP star ratings directly to your files **and** generates XMP sidecar files (`.xmp`) for maximum compatibility with Lightroom, Adobe Bridge, Darktable, RawTherapee, RapidRaw, and other photo management software.
 - **Standalone Binary**: Zero dependencies required if you download the Windows executable! ExifTool is bundled automatically inside the app.
 - **Native Image Support**: Optionally process JPEGs, HEIFs, and WebP files alongside your RAW bursts natively, seamlessly avoiding duplicates.
@@ -37,10 +37,10 @@ It also generates an **XMP sidecar file** (e.g., `IMG_1234.CR2.xmp`) next to eac
 
 By default:
 
-- The single "best" photo in each burst receives a **5-star** rating.
+- The single "best" photo in each burst receives a **5-star** rating if it is sharp, or **3 stars** if it isn't. This includes photos that are alone in their burst.
 - All other photos in the burst receive a **1-star** rating.
 - Photos that **already have a rating** (embedded or in a sidecar) are left alone. Use `--overwrite-ratings` to replace those ratings, for example when re-running with different settings.
-- Photos that can't be read are reported and not rated.
+- Photos that can't be read, or have no detail to measure where the camera focused, are reported and not rated.
 
 If a sidecar file already exists, only its rating is changed. Your Darktable or RapidRAW edits are kept.
 
@@ -74,13 +74,12 @@ good-birds /path/to/your/photos --exclude-non-raw
 | Option | Default | Description |
 |--------|---------|-------------|
 | `--burst-threshold` | `1.0` | Seconds between shots to still be considered part of the same burst. |
-| `--sharpness-weight` | `0.7` | How much relative weight sharpness should get in the combined score. |
-| `--exposure-weight` | `0.3` | How much relative weight exposure gets in the combined score. |
-| `--center-weight` | `1.5` | Extra score multiplier for sharpness found in the center 50% of the frame. |
+| `--max-blur` | 1/6000 of the diagonal | Most blur, in pixels, for a photo to count as sharp. The default is about 1.1 pixels for a 20 megapixel photo. |
 | `--rating-best` | `5` | The XMP star rating to write to the best photo in each burst. |
+| `--rating-soft` | `3` | The XMP star rating to write to the best photo in a burst if it is not sharp. |
 | `--rating-rest` | `1` | The XMP star rating to write to all other photos in the burst. |
 | `--dry-run` | `False` | Analyzes and scores photos but skips writing ratings via exiftool. |
-| `--verbose` | `False` | Print detailed scoring data for the best photo of every burst in the final table. |
+| `--verbose` | `False` | Also show clipping for the best photo of every burst. With `--log`, the log file always lists the blur and clipping of every photo. |
 | `--log` | `False` | Write detailed debug traces and errors into a local `good_birds.log` file in the scanned directory. |
 | `--exclude-non-raw` | `False` | Only process explicit RAW files. Skip attempting to score JPEGs, HEIFs, or WebP files natively. |
 | `--sidecar/--no-sidecar` | `True` | Write XMP sidecar files (`.xmp`) alongside images for Darktable, RawTherapee, and RapidRaw compatibility. Use `--no-sidecar` to disable. |
@@ -94,10 +93,17 @@ good-birds /path/to/your/photos --exclude-non-raw
 2. **Grouping**: Reads the ultra-precise `DateTimeOriginal` and `SubsecTimeOriginal` from the Exif headers. Groups files that have timestamps within the threshold (1s default) of each other.
 3. **Extraction**: Uses `rawpy` to lift the embedded preview JPEG out of the RAW file.
 4. **Scoring**:
-   - **Sharpness**: Converts the image to grayscale and applies a Laplacian operator to find edges, calculating variance. More variance = more micro-contrast edges = sharper image.
-   - **Exposure**: Looks at the 8-bit histogram. Applies large penalties for pixels hitting 255 (blown highlights) or 0 (pure black shadows).
+   - **Where**: Looks around the autofocus points that locked on (Canon only). For other cameras, and for photos that were resized or cropped, it looks at the center of the frame. If there is only plain sky there, it looks further out.
+   - **Sharpness**: Smooths the photo by two known amounts and compares how much edge detail survives each. The ratio gives the width of the blur in pixels, whatever the contrast of the subject. Detail that comes from noise is subtracted first, and the blurriest direction counts, so camera shake is caught.
+   - **Sharp enough**: By default, blur is acceptable up to the circle of confusion used in depth of field tables (1/1500 of the diagonal), so it can't be seen when viewing the whole photo.
+   - **Ties**: Photos within 0.2 pixels of the sharpest are equally sharp to within measurement error. The one with the fewest blown highlights around the focus point wins.
    - *Note: For non-RAW fallback files (like HEIF/JPG), the direct image data is used instead of a RAW thumbnail extraction.*
-5. **Rating**: Combines the normalized scores and picks the top photo per burst. Uses the bundled ExifTool Perl engine to call `exiftool -XMP:Rating=X` and overwrites the metadata in place.
+5. **Rating**: Rates the best photo per burst by whether it is sharp, and the rest below it. Uses the bundled ExifTool Perl engine to call `exiftool -XMP:Rating=X` and overwrites the metadata in place.
+
+### Limits
+
+- It measures the place where the camera focused, not the bird. If the camera focused on a branch in front of the bird, the branch is what gets measured.
+- It knows nothing about pose, eye contact or composition.
 
 ## Development
 

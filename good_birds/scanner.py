@@ -23,6 +23,47 @@ RAW_EXTENSIONS = ('.cr2', '.cr3', '.nef', '.arw', '.raw', '.orf')
 # Standard non-RAW image formats we support mapping metadata for natively
 NON_RAW_EXTENSIONS = ('.jpg', '.jpeg', '.heif', '.heic', '.webp')
 
+# ExifTool tags that say where a Canon camera focused, in the order parse_focus_points takes them
+FOCUS_TAGS = (
+    "Model",
+    "ImageSize",
+    "Canon:AFPointsInFocus",
+    "Canon:AFPointsSelected",
+    "Canon:AFImageWidth",
+    "Canon:AFImageHeight",
+    "Canon:AFAreaXPositions",
+    "Canon:AFAreaYPositions",
+    "Canon:AFAreaWidths",
+    "Canon:AFAreaHeights",
+)
+
+def parse_focus_points(
+    is_raw: bool, model: str, image_size: str, in_focus: str, selected: str,
+    width: str, height: str, xs: str, ys: str, widths: str, heights: str
+) -> Tuple[Tuple[float, float, float, float], ...]:
+    """
+    Convert Canon autofocus tags to (center x, center y, width, height) fractions of the frame.
+
+    Uses the points that achieved focus, or the selected points if none did. Returns ()
+    if the tags are missing, or if the image was resized or cropped after it was taken.
+    """
+    try:
+        w, h = int(width), int(height)
+        if not is_raw and image_size != f"{w}x{h}":
+            return ()
+        # Positions are relative to the center. Y points up on EOS and down on PowerShot.
+        y_sign = 1 if "PowerShot" in model else -1
+        areas = [
+            (0.5 + int(x) / w, 0.5 + y_sign * int(y) / h, int(aw) / w, int(ah) / h)
+            for x, y, aw, ah in zip(xs.split(), ys.split(), widths.split(), heights.split())
+        ]
+        for points in (in_focus, selected):
+            if points[:1].isdigit():
+                return tuple(areas[int(p)] for p in points.split(","))
+    except (ValueError, IndexError, ZeroDivisionError):
+        logger.debug("Could not read autofocus points", exc_info=True)
+    return ()
+
 def get_exif_data(image: Image.Image) -> dict:
     """Extract EXIF data into a more readable dictionary."""
     exif_data = {}
@@ -201,6 +242,7 @@ def scan_directory(
             "-iso", 
             "-exposuretime", 
             "-fnumber",
+            *(f"-{tag}" for tag in FOCUS_TAGS),
             *ext_args,
             str(directory)
         ]
@@ -220,7 +262,8 @@ def scan_directory(
                         "subsec": subsec,
                         "iso": iso,
                         "exposure": exp,
-                        "fnumber": fnum
+                        "fnumber": fnum,
+                        "focus": parts[6:]
                     }
             logger.info(f"Batch extracted EXIF for {len(exif_data_by_file)} files via exiftool.")
         except Exception as e:
@@ -279,13 +322,18 @@ def scan_directory(
                     except ValueError:
                         pass
                 
+                focus_points = ()
+                if len(data["focus"]) == len(FOCUS_TAGS):
+                    focus_points = parse_focus_points(ext in extensions, *data["focus"])
+
                 info = PhotoInfo(
                     path=file_path,
                     timestamp=timestamp,
                     sub_sec=subsec_str,
                     iso=iso_val,
                     shutter_speed=exp_str,
-                    aperture=fnum_val
+                    aperture=fnum_val,
+                    focus_points=focus_points
                 )
             else:
                 # Use fallback

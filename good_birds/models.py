@@ -1,8 +1,7 @@
 import datetime
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import List, Optional
-import numpy as np
+from typing import List, Optional, Tuple
 
 
 @dataclass
@@ -14,6 +13,8 @@ class PhotoInfo:
     iso: Optional[int] = None
     shutter_speed: Optional[str] = None  # e.g., "1/1000"
     aperture: Optional[float] = None
+    # Where the camera focused: (center x, center y, width, height) as fractions of the frame
+    focus_points: Tuple[Tuple[float, float, float, float], ...] = ()
     
     # Store the preview image as a numpy array lazily if needed, 
     # but usually we'll process it immediately to save memory.
@@ -36,11 +37,11 @@ class PhotoInfo:
 
 @dataclass
 class ScoredPhoto:
-    """A photo that has been scored for sharpness and exposure."""
+    """A photo that has been measured for blur and clipping."""
     info: PhotoInfo
-    sharpness_score: float = 0.0
-    exposure_score: float = 0.0
-    combined_score: float = 0.0
+    blur: Optional[float] = None  # pixels, lower is sharper (can be negative); None if there was nothing to measure
+    clipping: float = 0.0  # fraction of the focus area that is blown out
+    sharp: bool = False  # True if the blur is too small to see when viewing the whole photo
     scored: bool = False  # False if the image could not be read, so it must not be rated
 
 
