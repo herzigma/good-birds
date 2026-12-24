@@ -21,9 +21,17 @@ class PhotoInfo:
     # we'll read and process the preview on demand.
     
     @property
-    def full_timestamp_sort_key(self) -> tuple:
-        """Helper to sort photos accurately including sub-second data."""
-        return (self.timestamp, self.sub_sec)
+    def precise_timestamp(self) -> datetime.datetime:
+        """
+        Capture time including sub-seconds.
+
+        EXIF stores sub-seconds as the digits after the decimal point, so "5" is
+        0.5s, "05" is 0.05s and "123" is 0.123s.
+        """
+        digits = str(self.sub_sec).strip()
+        if not (digits.isascii() and digits.isdigit()):
+            return self.timestamp
+        return self.timestamp + datetime.timedelta(microseconds=int(digits[:6].ljust(6, "0")))
 
 
 @dataclass

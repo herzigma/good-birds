@@ -206,7 +206,11 @@ def scan_directory(
         ]
         
         try:
-            result = subprocess.run(exif_cmd, capture_output=True, text=True, check=True)
+            # Exiftool exits non-zero if any single file is bad but still reports the rest,
+            # so use whatever it returned. Missing files fall back to a manual scan below.
+            result = subprocess.run(exif_cmd, capture_output=True, text=True)
+            if result.returncode != 0:
+                logger.error(f"Exiftool reported errors: {result.stderr[:200]}")
             for line in result.stdout.splitlines():
                 parts = line.split('\t')
                 if len(parts) >= 6:
@@ -219,9 +223,6 @@ def scan_directory(
                         "fnumber": fnum
                     }
             logger.info(f"Batch extracted EXIF for {len(exif_data_by_file)} files via exiftool.")
-        except subprocess.CalledProcessError as e:
-            logger.error(f"Exiftool batch extraction failed: {e.stderr[:200]}")
-            logger.info("Falling back to rawpy extraction for all files.")
         except Exception as e:
             logger.error(f"Unexpected error running exiftool: {str(e)}")
     else:
@@ -300,5 +301,5 @@ def scan_directory(
     logger.info(f"Successfully scanned {len(photos)} supported files.")
     
     # Sort them chronologically
-    photos.sort(key=lambda p: p.full_timestamp_sort_key)
+    photos.sort(key=lambda p: p.precise_timestamp)
     return photos
