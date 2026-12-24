@@ -6,7 +6,7 @@ import xml.etree.ElementTree as ET
 import numpy as np
 import pytest
 from click.testing import CliRunner
-from PIL import Image
+from PIL import Image, ImageFilter
 
 from good_birds.cli import main
 from good_birds.rating import (
@@ -45,7 +45,7 @@ needs_exiftool = pytest.mark.skipif(not _exiftool_works(), reason="no working ex
 def _photo(path, sharp=True):
     pixels = np.random.default_rng(0).integers(60, 190, (64, 64), dtype=np.uint8)
     if not sharp:
-        pixels[:] = 128
+        pixels = np.array(Image.fromarray(pixels).filter(ImageFilter.GaussianBlur(3)))
     exif = Image.Exif()
     exif.get_ifd(0x8769)[0x9003] = "2023:01:01 12:00:00"  # DateTimeOriginal
     Image.fromarray(pixels).save(path, exif=exif)
