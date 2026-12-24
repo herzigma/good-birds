@@ -41,6 +41,7 @@ class ScoredPhoto:
     sharpness_score: float = 0.0
     exposure_score: float = 0.0
     combined_score: float = 0.0
+    scored: bool = False  # False if the image could not be read, so it must not be rated
 
 
 @dataclass

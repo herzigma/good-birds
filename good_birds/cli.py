@@ -12,7 +12,7 @@ from rich.table import Table
 
 from good_birds.burst import group_into_bursts
 from good_birds.models import PhotoInfo, ScoredPhoto
-from good_birds.rating import is_exiftool_installed, write_rating
+from good_birds.rating import is_exiftool_installed, read_existing_ratings, write_rating
 from good_birds.scanner import scan_directory
 from good_birds.scorer import score_photo
 
@@ -22,7 +22,9 @@ def normalize_scores(burst_photos: list[ScoredPhoto]) -> None:
     """
     Normalize sharpness and exposure scores within a burst 
     so they are on a comparable scale (0.0 to 1.0) before combining.
+    Photos that could not be scored are ignored.
     """
+    burst_photos = [p for p in burst_photos if p.scored]
     if not burst_photos:
         return
         
@@ -64,6 +66,7 @@ def normalize_scores(burst_photos: list[ScoredPhoto]) -> None:
 @click.option('--sidecar/--no-sidecar', default=True, help='Write XMP sidecar files (.xmp) for Darktable/RawTherapee/RapidRaw compatibility (default: enabled).')
 @click.option('--rr-sidecar/--no-rr-sidecar', default=False, help='Write RapidRaw sidecar files (.rrdata) for native RapidRaw compatibility (default: disabled).')
 @click.option('--write-exif/--no-write-exif', default=True, help='Write EXIF data to image (default: enabled).')
+@click.option('--overwrite-ratings', is_flag=True, help='Replace ratings that photos already have. By default, rated photos are left alone.')
 def main(
     directory: Path,
     burst_threshold: float,
@@ -78,7 +81,8 @@ def main(
     exclude_non_raw: bool,
     sidecar: bool,
     rr_sidecar: bool,
-    write_exif: bool
+    write_exif: bool,
+    overwrite_ratings: bool
 ):
     """Good Birds - Sort and rate bird photography RAW bursts."""
     
@@ -153,6 +157,9 @@ def main(
                                 )
                                 p.sharpness_score = s_score
                                 p.exposure_score = e_score
+                                p.scored = True
+                            else:
+                                logger.error(f"No JPEG preview in {p.info.path.name}")
                     else:
                         # Non-raw file, open directly via PIL (handles JPG, WEBP, HEIF)
                         with Image.open(str(p.info.path)) as img:
@@ -163,6 +170,7 @@ def main(
                             )
                             p.sharpness_score = s_score
                             p.exposure_score = e_score
+                            p.scored = True
                 except Exception as e:
                     logger.error(f"Failed to score {p.info.path.name}: {e}", exc_info=True)
                     if verbose:
@@ -180,8 +188,9 @@ def main(
                 )
                 
             # Pick best
-            if burst.photos:
-                burst.best_photo = max(burst.photos, key=lambda p: p.combined_score)
+            scored_photos = [p for p in burst.photos if p.scored]
+            if scored_photos:
+                burst.best_photo = max(scored_photos, key=lambda p: p.combined_score)
 
     # 4. Write ratings and show summary
     table = Table(title="Burst Summary")
@@ -192,6 +201,14 @@ def main(
         table.add_column("Sharpness", justify="right")
         table.add_column("Exposure", justify="right")
         table.add_column("Combined", justify="right")
+
+    # Without exiftool (only possible in a dry run), existing ratings are unknown
+    protect_ratings = not overwrite_ratings and is_exiftool_installed()
+    existing_ratings = {}
+    if protect_ratings:
+        existing_ratings = read_existing_ratings([p.info.path for b in bursts for p in b.photos if p.scored])
+
+    unreadable = already_rated = rating_unknown = failed = 0
 
     with Progress(console=console) as progress:
         write_task = progress.add_task("[blue]Writing ratings...", total=total_photos_to_score)
@@ -213,20 +230,43 @@ def main(
                     table.add_row(f"#{i}", str(len(burst)), best.info.path.name)
             
             for p in burst.photos:
+                progress.advance(write_task)
+                if not p.scored:
+                    unreadable += 1
+                    continue
+                if protect_ratings:
+                    if p.info.path not in existing_ratings:
+                        rating_unknown += 1
+                        continue
+                    if existing_ratings[p.info.path] is not None:
+                        logger.info(f"Keeping existing rating {existing_ratings[p.info.path]} on {p.info.path.name}")
+                        already_rated += 1
+                        continue
+
                 rating = rating_best if p is best else rating_rest
                 success = write_rating(p.info.path, rating, dry_run=dry_run, sidecar=sidecar, rr_sidecar=rr_sidecar, write_exif=write_exif)
                 if not success:
+                    failed += 1
                     logger.error(f"Failed to write rating to {p.info.path.name}")
                     if verbose:
                         console.print(f"[red]Failed to write to {p.info.path.name}[/]")
-                progress.advance(write_task)
 
     logger.info("Scoring and rating completed.")
 
     console.print(table)
+
+    if already_rated:
+        console.print(f"[yellow]Left {already_rated} already-rated photos alone. Use --overwrite-ratings to replace their ratings.[/]")
+    if unreadable:
+        console.print(f"[yellow]Did not rate {unreadable} photos that could not be read.[/]")
+    if rating_unknown:
+        console.print(f"[yellow]Did not rate {rating_unknown} photos whose existing rating could not be checked.[/]")
     
     if dry_run:
         console.print("[yellow]Dry run completed. No files were modified.[/]")
+    elif failed:
+        console.print(f"[bold red]Failed to write ratings to {failed} photos.[/]")
+        sys.exit(1)
     else:
         console.print("[green]Processing completed successfully![/]")
 

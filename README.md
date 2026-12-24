@@ -39,6 +39,10 @@ By default:
 
 - The single "best" photo in each burst receives a **5-star** rating.
 - All other photos in the burst receive a **1-star** rating.
+- Photos that **already have a rating** (embedded or in a sidecar) are left alone. Use `--overwrite-ratings` to replace those ratings, for example when re-running with different settings.
+- Photos that can't be read are reported and not rated.
+
+If a sidecar file already exists, only its rating is changed. Your Darktable or RapidRAW edits are kept.
 
 ### Using ratings in your photo editing software
 
@@ -80,6 +84,9 @@ good-birds /path/to/your/photos --exclude-non-raw
 | `--log` | `False` | Write detailed debug traces and errors into a local `good_birds.log` file in the scanned directory. |
 | `--exclude-non-raw` | `False` | Only process explicit RAW files. Skip attempting to score JPEGs, HEIFs, or WebP files natively. |
 | `--sidecar/--no-sidecar` | `True` | Write XMP sidecar files (`.xmp`) alongside images for Darktable, RawTherapee, and RapidRaw compatibility. Use `--no-sidecar` to disable. |
+| `--rr-sidecar/--no-rr-sidecar` | `False` | Write RapidRAW sidecar files (`.rrdata`). New ones are only created for 5-star photos. |
+| `--write-exif/--no-write-exif` | `True` | Write ratings into the image files themselves. Use `--no-write-exif` to only write sidecars. |
+| `--overwrite-ratings` | `False` | Replace ratings that photos already have. By default, rated photos are left alone. |
 
 ## How it works
 
@@ -108,7 +115,7 @@ pytest
 
 To build the standalone single-file distribution, use PyInstaller.
 
-If building on **Windows**, ensure you have run the `download_exiftool.py` script first to fetch the local ExifTool binary. The PyInstaller script will automatically bundle it. If building on **macOS/Linux**, PyInstaller will skip bundling ExifTool and correctly assume the end-user has installed it via their package manager.
+If building on **Windows**, the PyInstaller script will automatically bundle the copy of ExifTool included in this repository. Run `download_exiftool.py` only to replace that copy. If building on **macOS/Linux**, PyInstaller will skip bundling ExifTool and correctly assume the end-user has installed it via their package manager.
 
 ```bash
 uv pip install pyinstaller
