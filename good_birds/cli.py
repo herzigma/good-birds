@@ -25,6 +25,7 @@ def measure_photo(photo: ScoredPhoto, img: Image.Image, max_blur: Optional[float
     limit = sharp_limit(*img.size) if max_blur is None else max_blur
     photo.blur = score.blur
     photo.clipping = score.clipping
+    photo.on_bird = score.on_bird
     photo.sharp = score.blur is not None and score.blur <= limit
     photo.scored = True
 
@@ -147,6 +148,7 @@ def main(
     table.add_column("Best Photo", style="green")
     table.add_column("Blur (px)", justify="right")
     table.add_column("Sharp")
+    table.add_column("Bird")
     if verbose:
         table.add_column("Clipped", justify="right")
 
@@ -156,7 +158,7 @@ def main(
     if protect_ratings:
         existing_ratings = read_existing_ratings([p.info.path for b in bursts for p in b.photos if p.scored])
 
-    unreadable = unmeasurable = already_rated = rating_unknown = failed = soft_bursts = 0
+    unreadable = unmeasurable = already_rated = rating_unknown = failed = soft_bursts = birdless_bursts = 0
 
     with Progress(console=console) as progress:
         write_task = progress.add_task("[blue]Writing ratings...", total=total_photos_to_score)
@@ -165,12 +167,14 @@ def main(
             best = burst.best_photo
             
             if best:
-                row = [f"#{i}", str(len(burst)), best.info.path.name, f"{max(best.blur, 0):.2f}", "yes" if best.sharp else "no"]
+                row = [f"#{i}", str(len(burst)), best.info.path.name, f"{max(best.blur, 0):.2f}", "yes" if best.sharp else "no", "found" if best.on_bird else "not found"]
                 if verbose:
                     row.append(f"{best.clipping:.0%}")
                 table.add_row(*row)
                 if not best.sharp:
                     soft_bursts += 1
+                if not best.on_bird:
+                    birdless_bursts += 1
             
             for p in burst.photos:
                 progress.advance(write_task)
@@ -178,10 +182,10 @@ def main(
                     unreadable += 1
                     continue
                 if p.blur is None:
-                    logger.info(f"No detail to measure at the focus point of {p.info.path.name}")
+                    logger.info(f"No detail to measure in {p.info.path.name}")
                     unmeasurable += 1
                     continue
-                logger.info(f"{p.info.path.name}: blur {p.blur:.2f}px, clipped {p.clipping:.0%}")
+                logger.info(f"{p.info.path.name}: blur {p.blur:.2f}px on the {'bird' if p.on_bird else 'focus point'}, clipped {p.clipping:.0%}")
                 if protect_ratings:
                     if p.info.path not in existing_ratings:
                         rating_unknown += 1
@@ -208,8 +212,10 @@ def main(
 
     if soft_bursts:
         console.print(f"In {soft_bursts} bursts, even the best photo is not sharp.")
+    if birdless_bursts:
+        console.print(f"In {birdless_bursts} bursts, no bird was found in the best photo, so sharpness was measured where the camera focused.")
     if unmeasurable:
-        console.print(f"[yellow]Did not rate {unmeasurable} photos with no detail to measure at the focus point.[/]")
+        console.print(f"[yellow]Did not rate {unmeasurable} photos with no detail to measure.[/]")
     if already_rated:
         console.print(f"[yellow]Left {already_rated} already-rated photos alone. Use --overwrite-ratings to replace their ratings.[/]")
     if unreadable:

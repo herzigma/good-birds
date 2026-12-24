@@ -6,7 +6,10 @@ import os
 
 # Only bundle the local ExifTool executable and files on Windows.
 # On macOS/Linux, the app will fall back to the system-installed exiftool.
-added_datas = []
+added_datas = [
+    ('good_birds/yolox_tiny.onnx', 'good_birds'),
+    ('good_birds/yolox_LICENSE.txt', 'good_birds'),
+]
 if platform.system() == "Windows":
     if os.path.exists("good_birds/exiftool.exe"):
         added_datas.append(('good_birds/exiftool.exe', '.'))

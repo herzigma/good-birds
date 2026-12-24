@@ -6,7 +6,7 @@ A blazing fast command-line tool to help bird photographers sort through bursts 
 
 - **Blazing Fast**: Uses the embedded JPEG thumbnail inside the RAW file for analysis. No slow RAW decoding required.
 - **Smart Burst Detection**: Automatically groups photos taken within 1 second of each other.
-- **Measured Sharpness**: Measures blur in pixels at the point where the camera focused. Noise, contrast and brightness don't affect it.
+- **Measured Sharpness**: Finds the bird and measures how many pixels of blur there are on it. Noise, contrast and brightness barely affect the result.
 - **Clipping Tie-Break**: When photos are equally sharp, picks the one with the fewest blown highlights.
 - **Automatic Rating**: Writes standard XMP star ratings directly to your files **and** generates XMP sidecar files (`.xmp`) for maximum compatibility with Lightroom, Adobe Bridge, Darktable, RawTherapee, RapidRaw, and other photo management software.
 - **Standalone Binary**: Zero dependencies required if you download the Windows executable! ExifTool is bundled automatically inside the app.
@@ -40,7 +40,7 @@ By default:
 - The single "best" photo in each burst receives a **5-star** rating if it is sharp, or **3 stars** if it isn't. This includes photos that are alone in their burst.
 - All other photos in the burst receive a **1-star** rating.
 - Photos that **already have a rating** (embedded or in a sidecar) are left alone. Use `--overwrite-ratings` to replace those ratings, for example when re-running with different settings.
-- Photos that can't be read, or have no detail to measure where the camera focused, are reported and not rated.
+- Photos that can't be read, or have no detail to measure, are reported and not rated.
 
 If a sidecar file already exists, only its rating is changed. Your Darktable or RapidRAW edits are kept.
 
@@ -93,16 +93,19 @@ good-birds /path/to/your/photos --exclude-non-raw
 2. **Grouping**: Reads the ultra-precise `DateTimeOriginal` and `SubsecTimeOriginal` from the Exif headers. Groups files that have timestamps within the threshold (1s default) of each other.
 3. **Extraction**: Uses `rawpy` to lift the embedded preview JPEG out of the RAW file.
 4. **Scoring**:
-   - **Where**: Looks around the autofocus points that locked on (Canon only). For other cameras, and for photos that were resized or cropped, it looks at the center of the frame. If there is only plain sky there, it looks further out.
+   - **Where**: A small bundled model ([YOLOX-Tiny](https://github.com/Megvii-BaseDetection/YOLOX)) finds the bird, and blur is measured on it. If there are several birds, the one nearest the autofocus point counts. The model runs on your computer, and only decides where to measure, not how good the photo is.
+   - **If no bird is found**: Looks around the autofocus points that locked on (Canon only). For other cameras, and for photos that were resized or cropped, it looks at the center of the frame. If there is only plain sky there, it looks further out. Within a burst, photos in which the bird was found are preferred.
    - **Sharpness**: Smooths the photo by two known amounts and compares how much edge detail survives each. The ratio gives the width of the blur in pixels, whatever the contrast of the subject. Detail that comes from noise is subtracted first, and the blurriest direction counts, so camera shake is caught.
    - **Sharp enough**: By default, blur is acceptable up to the circle of confusion used in depth of field tables (1/1500 of the diagonal), so it can't be seen when viewing the whole photo.
-   - **Ties**: Photos within 0.2 pixels of the sharpest are equally sharp to within measurement error. The one with the fewest blown highlights around the focus point wins.
+   - **Ties**: Photos within 0.2 pixels of the sharpest are equally sharp to within measurement error. The one with the fewest blown highlights on the bird wins.
    - *Note: For non-RAW fallback files (like HEIF/JPG), the direct image data is used instead of a RAW thumbnail extraction.*
 5. **Rating**: Rates the best photo per burst by whether it is sharp, and the rest below it. Uses the bundled ExifTool Perl engine to call `exiftool -XMP:Rating=X` and overwrites the metadata in place.
 
 ### Limits
 
-- It measures the place where the camera focused, not the bird. If the camera focused on a branch in front of the bird, the branch is what gets measured.
+- It doesn't always find the bird, mostly when the bird is tiny, very dark or behind branches. The summary shows when that happened to the best photo of a burst.
+- It measures everything in a box around the bird, so a sharp branch or splash right in front of the bird counts too.
+- It looks for birds in the photo as stored, so it finds fewer of them in photos taken with the camera held vertically.
 - It knows nothing about pose, eye contact or composition.
 
 ## Development
@@ -133,3 +136,5 @@ The executable will be located in the `dist/` directory.
 ## License
 
 MIT License. See `LICENSE`.
+
+The bundled bird detection model, YOLOX-Tiny, is copyright Megvii Inc. and licensed under the Apache License 2.0. See `good_birds/yolox_LICENSE.txt`.
