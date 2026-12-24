@@ -14,6 +14,7 @@ downloads/
 eggs/
 .eggs/
 lib/
+!good_birds/exiftool_files/lib/
 lib64/
 parts/
 sdist/
@@ -30,6 +31,7 @@ MANIFEST
 #  before PyInstaller builds the exe, so as to inject date/other infos into it.
 *.manifest
 *.spec
+!good-birds.spec
 
 # Installer logs
 pip-log.txt
